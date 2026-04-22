@@ -1,235 +1,173 @@
 'use client';
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { BarChart, Bar, ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line } from 'recharts';
-import { Zap, TrendingDown } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { Zap, BrainCircuit, ShieldCheck, Activity, Info } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 
-const shapelyValues = [
-  { feature: 'income', value: 0.24, abs: 0.24 },
-  { feature: 'credit_score', value: 0.19, abs: 0.19 },
-  { feature: 'employment_length', value: -0.15, abs: 0.15 },
-  { feature: 'age', value: 0.12, abs: 0.12 },
-  { feature: 'debt_to_income', value: -0.08, abs: 0.08 },
-  { feature: 'num_accounts', value: 0.06, abs: 0.06 },
-];
+export default function ExplainabilityEngine() {
+  const [models, setModels] = useState([]);
+  const [datasets, setDatasets] = useState([]);
+  const [selectedModel, setSelectedModel] = useState('');
+  const [selectedDataset, setSelectedDataset] = useState('');
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
 
-const featureImportance = [
-  { feature: 'income', importance: 28, drift: 0.15 },
-  { feature: 'credit_score', importance: 24, drift: 0.08 },
-  { feature: 'employment_length', importance: 18, drift: 0.22 },
-  { feature: 'age', importance: 15, drift: 0.05 },
-  { feature: 'debt_to_income', importance: 10, drift: 0.12 },
-  { feature: 'num_accounts', importance: 5, drift: 0.03 },
-];
+  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : '';
 
-const explainabilityDrift = [
-  { week: 'Week 1', shap_drift: 0.02, correlation_drift: 0.01 },
-  { week: 'Week 2', shap_drift: 0.03, correlation_drift: 0.02 },
-  { week: 'Week 3', shap_drift: 0.05, correlation_drift: 0.04 },
-  { week: 'Week 4', shap_drift: 0.08, correlation_drift: 0.07 },
-  { week: 'Week 5', shap_drift: 0.12, correlation_drift: 0.11 },
-  { week: 'Week 6', shap_drift: 0.15, correlation_drift: 0.14 },
-];
+  useEffect(() => {
+    const fetchData = async () => {
+      const headers = { Authorization: `Bearer ${token}` };
+      const [mRes, dRes] = await Promise.all([
+        fetch('http://localhost:8000/upload/models', { headers }),
+        fetch('http://localhost:8000/upload/datasets', { headers })
+      ]);
+      const mData = await mRes.json();
+      const dData = await dRes.json();
+      setModels(mData.models || []);
+      setDatasets(dData.datasets || []);
+    };
+    fetchData();
+  }, [token]);
 
-const predictions = [
-  { id: 1, prediction: 'Approved', confidence: 0.92, topFeatures: ['income', 'credit_score', 'employment_length'] },
-  { id: 2, prediction: 'Denied', confidence: 0.88, topFeatures: ['debt_to_income', 'age', 'num_accounts'] },
-  { id: 3, prediction: 'Approved', confidence: 0.85, topFeatures: ['credit_score', 'income', 'age'] },
-];
+  useEffect(() => {
+    if (selectedModel && selectedDataset) runAnalysis();
+  }, [selectedModel, selectedDataset]);
 
-export function ExplainabilityEngine() {
+  const runAnalysis = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('http://localhost:8000/explain/analyze', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: selectedModel, dataset_id: selectedDataset })
+      });
+      const result = await res.json();
+      setData(result);
+    } catch (e) { console.error(e); }
+    setLoading(false);
+  };
+
   return (
-    <div className="p-8 space-y-8">
-      {/* Header */}
-      <div>
-        <h1 className="text-4xl font-bold text-foreground">Explainability Engine</h1>
-        <p className="text-muted-foreground mt-2">SHAP values, feature importance, and model interpretability analysis</p>
-      </div>
-
-      {/* Key Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="bg-card border-border">
-          <CardContent className="pt-6">
-            <p className="text-sm text-muted-foreground">SHAP Value Drift</p>
-            <p className="text-2xl font-bold text-primary mt-2">0.15</p>
-            <p className="text-xs text-yellow-400 mt-2 flex items-center gap-1">
-              <TrendingDown className="w-3 h-3" /> Increasing
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="bg-card border-border">
-          <CardContent className="pt-6">
-            <p className="text-sm text-muted-foreground">Feature Importance Stability</p>
-            <p className="text-2xl font-bold text-primary mt-2">87%</p>
-            <p className="text-xs text-green-400 mt-2">Stable ranking</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-card border-border">
-          <CardContent className="pt-6">
-            <p className="text-sm text-muted-foreground">Model Interpretability Score</p>
-            <p className="text-2xl font-bold text-primary mt-2">8.7/10</p>
-            <p className="text-xs text-green-400 mt-2">Good interpretability</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Charts Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* SHAP Values */}
-        <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle>SHAP Global Feature Importance</CardTitle>
-            <CardDescription>Average absolute SHAP values for each feature</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart
-                data={shapelyValues}
-                layout="vertical"
-                margin={{ top: 5, right: 30, left: 150, bottom: 5 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.1)" />
-                <XAxis type="number" stroke="rgba(255,255,255,0.5)" />
-                <YAxis dataKey="feature" type="category" stroke="rgba(255,255,255,0.5)" width={140} />
-                <Tooltip 
-                  contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid #6366f1' }}
-                  labelStyle={{ color: '#fff' }}
-                />
-                <Bar dataKey="abs" fill="#6366f1" name="SHAP |Impact|" />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        {/* Feature Importance vs Drift */}
-        <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle>Feature Importance & Drift</CardTitle>
-            <CardDescription>Importance score vs detected drift</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <ScatterChart margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.1)" />
-                <XAxis dataKey="importance" name="Importance %" stroke="rgba(255,255,255,0.5)" />
-                <YAxis dataKey="drift" name="Drift Score" stroke="rgba(255,255,255,0.5)" />
-                <Tooltip 
-                  cursor={{ fill: 'rgba(99, 102, 241, 0.1)' }}
-                  contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid #6366f1' }}
-                  labelStyle={{ color: '#fff' }}
-                />
-                <Scatter name="Features" data={featureImportance} fill="#6366f1" />
-              </ScatterChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Explainability Drift Trend */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle>Explainability Drift Over Time</CardTitle>
-          <CardDescription>How much the model explanations are changing</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={explainabilityDrift}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.1)" />
-              <XAxis dataKey="week" stroke="rgba(255,255,255,0.5)" />
-              <YAxis stroke="rgba(255,255,255,0.5)" />
-              <Tooltip 
-                contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid #6366f1' }}
-                labelStyle={{ color: '#fff' }}
-              />
-              <Legend />
-              <Line type="monotone" dataKey="shap_drift" stroke="#6366f1" strokeWidth={2} name="SHAP Drift" />
-              <Line type="monotone" dataKey="correlation_drift" stroke="#a78bfa" strokeWidth={2} name="Correlation Drift" />
-            </LineChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
-
-      {/* Prediction Explanations */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle>Recent Predictions & Explanations</CardTitle>
-          <CardDescription>Local interpretable model-agnostic explanations (LIME)</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {predictions.map((pred) => (
-            <div
-              key={pred.id}
-              className="p-4 rounded-lg border border-border bg-background hover:border-primary/50 transition-colors"
-            >
-              <div className="flex items-start justify-between mb-3">
-                <div>
-                  <p className="font-medium text-foreground">Prediction {pred.id}</p>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className={`px-2 py-1 rounded text-xs font-bold ${
-                      pred.prediction === 'Approved'
-                        ? 'bg-green-500/20 text-green-400'
-                        : 'bg-red-500/20 text-red-400'
-                    }`}>
-                      {pred.prediction}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      Confidence: {(pred.confidence * 100).toFixed(1)}%
-                    </span>
-                  </div>
-                </div>
-                <Zap className="w-5 h-5 text-primary" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground mb-2">Top Contributing Features:</p>
-                <div className="flex flex-wrap gap-2">
-                  {pred.topFeatures.map((feature, idx) => (
-                    <span
-                      key={feature}
-                      className="px-2 py-1 rounded bg-primary/10 text-primary text-xs font-medium border border-primary/30"
-                    >
-                      {idx + 1}. {feature}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-
-      {/* SHAP Waterfall */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle>Feature Impact Breakdown</CardTitle>
-          <CardDescription>How features push the model output toward positive/negative class</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {shapelyValues.map((item) => (
-              <div key={item.feature}>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-sm font-medium text-foreground">{item.feature}</span>
-                  <span className={`text-sm font-bold ${
-                    item.value > 0 ? 'text-green-400' : 'text-red-400'
-                  }`}>
-                    {item.value > 0 ? '+' : ''}{item.value.toFixed(2)}
-                  </span>
-                </div>
-                <div className="w-full bg-background rounded h-2 overflow-hidden">
-                  <div
-                    className={`h-full ${
-                      item.value > 0 ? 'bg-green-500' : 'bg-red-500'
-                    }`}
-                    style={{
-                      width: `${(item.abs / 0.3) * 100}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
+    <div className="min-h-screen bg-[#09090b] text-zinc-100 p-6 md:p-12">
+      <div className="max-w-6xl mx-auto space-y-8">
+        
+        {/* Centered Header */}
+        <div className="text-center space-y-2 border-b border-zinc-800 pb-8">
+          <div className="flex justify-center items-center gap-3">
+            <BrainCircuit className="w-10 h-10 text-indigo-500" />
+            <h1 className="text-4xl font-extrabold tracking-tighter">Explainability Engine</h1>
           </div>
-        </CardContent>
-      </Card>
+          <p className="text-zinc-400 max-w-2xl mx-auto">
+            Deconstruct model logic using SHAP values and local interpretable explanations to ensure transparent AI decision-making.
+          </p>
+        </div>
+
+        {/* Dynamic Selectors */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Select value={selectedModel} onValueChange={setSelectedModel}>
+            <SelectTrigger className="bg-zinc-900 border-zinc-800 h-12">
+              <SelectValue placeholder="Target Model" />
+            </SelectTrigger>
+            <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
+              {models.map((m: any) => <SelectItem key={m.id} value={m.id.toString()}>{m.filename}</SelectItem>)}
+            </SelectContent>
+          </Select>
+
+          <Select value={selectedDataset} onValueChange={setSelectedDataset}>
+            <SelectTrigger className="bg-zinc-900 border-zinc-800 h-12">
+              <SelectValue placeholder="Analysis Dataset" />
+            </SelectTrigger>
+            <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
+              {datasets.map((d: any) => <SelectItem key={d.id} value={d.id.toString()}>{d.filename}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20 space-y-4">
+            <Activity className="w-12 h-12 text-indigo-500 animate-spin" />
+            <p className="text-zinc-500 font-mono text-sm uppercase tracking-widest text-center">Calculating SHAP Values...<br/>This may take a moment for large datasets.</p>
+          </div>
+        ) : data && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-in fade-in duration-500">
+            
+            {/* Interpretability Score Card */}
+            <Card className="lg:col-span-4 bg-zinc-900/40 border-zinc-800 overflow-hidden">
+              <div className="h-1.5 w-full bg-indigo-500" />
+              <CardHeader>
+                <CardTitle className="text-zinc-400 text-xs uppercase tracking-widest">Model Clarity</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col items-center justify-center py-6">
+                <div className="relative flex items-center justify-center">
+                   <svg className="w-32 h-32 transform -rotate-90">
+                    <circle cx="64" cy="64" r="58" stroke="currentColor" strokeWidth="8" fill="transparent" className="text-zinc-800" />
+                    <circle cx="64" cy="64" r="58" stroke="currentColor" strokeWidth="8" fill="transparent" 
+                      strokeDasharray={364.4} strokeDashoffset={364.4 - (364.4 * (data.interpretability_score / 10))}
+                      className="text-indigo-500 transition-all duration-1000" />
+                  </svg>
+                  <span className="absolute text-3xl font-bold font-mono">{data.interpretability_score}</span>
+                </div>
+                <Badge variant="outline" className="mt-6 border-indigo-500/30 text-indigo-400">High Interpretability</Badge>
+              </CardContent>
+            </Card>
+
+            {/* Global Importance Chart */}
+            <Card className="lg:col-span-8 bg-zinc-900/40 border-zinc-800">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Zap className="w-5 h-5 text-yellow-500" /> Global Feature Impact
+                </CardTitle>
+                <CardDescription>Average absolute SHAP values (Magnitude of Influence)</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ResponsiveContainer width="100%" height={250}>
+                  <BarChart data={data.shap_values} layout="vertical" margin={{ left: 40 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1f1f23" horizontal={false} />
+                    <XAxis type="number" hide />
+                    <YAxis dataKey="feature" type="category" stroke="#71717a" fontSize={12} width={100} />
+                    <Tooltip 
+                        cursor={{fill: '#18181b'}}
+                        contentStyle={{ backgroundColor: '#09090b', border: '1px solid #27272a', borderRadius: '8px' }}
+                    />
+                    <Bar dataKey="abs" fill="#6366f1" radius={[0, 4, 4, 0]} barSize={20} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </CardContent>
+            </Card>
+
+            {/* Feature Impact Breakdown (Waterfall logic) */}
+            <Card className="lg:col-span-12 bg-zinc-900/40 border-zinc-800">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Info className="w-5 h-5 text-indigo-400" /> Feature-Level Contribution
+                </CardTitle>
+                <CardDescription>Directional impact of each feature on the model output</CardDescription>
+              </CardHeader>
+              <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-6">
+                {data.shap_values.map((item: any, i: number) => (
+                  <div key={i} className="space-y-1">
+                    <div className="flex justify-between text-xs font-mono">
+                      <span className="text-zinc-300">{item.feature}</span>
+                      <span className={item.value > 0 ? "text-emerald-400" : "text-rose-400"}>
+                        {item.value > 0 ? "+" : ""}{item.value.toFixed(4)}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-zinc-800 rounded-full overflow-hidden flex">
+                        <div 
+                          className={`h-full ${item.value > 0 ? "bg-emerald-500 ml-auto" : "bg-rose-500 mr-auto"}`} 
+                          style={{ width: `${Math.min(item.abs * 200, 100)}%` }}
+                        />
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

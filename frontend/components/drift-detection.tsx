@@ -1,359 +1,269 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar } from 'recharts';
-import { AlertCircle, CheckCircle2, TrendingUp, TrendingDown } from 'lucide-react';
-
-interface Dataset {
-  id: number;
-  filename: string;
-  uploaded_at: string;
-}
-
-interface DriftResult {
-  feature_name: string;
-  drift_score: number;
-  drift_detected: boolean;
-  ks_statistic: number;
-  ks_p_value: number;
-  psi_score: number;
-  reference_stats: any;
-  current_stats: any;
-  mean_change_percent: number;
-}
-
-interface DriftHistory {
-  [feature: string]: Array<{
-    drift_score: number;
-    timestamp: string;
-  }>;
-}
+import {
+  Card, CardContent, CardHeader, CardTitle
+} from '@/components/ui/card';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
+} from '@/components/ui/select';
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
+  ResponsiveContainer, LineChart, Line, Cell, ReferenceLine
+} from 'recharts';
 
 export function DriftDetection() {
-  const router = useRouter();
-  const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [referenceDataset, setReferenceDataset] = useState<string>('');
-  const [currentDataset, setCurrentDataset] = useState<string>('');
-  const [driftResults, setDriftResults] = useState<DriftResult[]>([]);
-  const [driftHistory, setDriftHistory] = useState<DriftHistory>({});
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [analysisComplete, setAnalysisComplete] = useState(false);
 
-  const getToken = () => localStorage.getItem('access_token');
+  const [datasets, setDatasets] = useState<any[]>([]);
+  const [ref, setRef] = useState('');
+  const [curr, setCurr] = useState('');
+  const [results, setResults] = useState<any[]>([]);
+  const [history, setHistory] = useState<any>({});
 
-  // Fetch datasets on mount
+  const token = typeof window !== 'undefined'
+    ? localStorage.getItem('access_token')
+    : '';
+
+  // =========================
+  // FETCH DATASETS
+  // =========================
   useEffect(() => {
-    fetchDatasets();
-    fetchDriftHistory();
+    fetch('http://localhost:8000/upload/datasets', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    })
+      .then(res => res.json())
+      .then(data => {
+        const list = data.datasets || [];
+        setDatasets(list);
+
+        if (list.length >= 2) {
+          setCurr(list[0].id.toString());
+          setRef(list[1].id.toString());
+        }
+      });
   }, []);
 
-  const fetchDatasets = async () => {
-    const token = getToken();
-    if (!token) {
-      router.push('/login');
-      return;
-    }
+  // =========================
+  // AUTO RUN DRIFT
+  // =========================
+  useEffect(() => {
+    if (ref && curr) analyze();
+  }, [ref, curr]);
 
-    try {
-      const res = await fetch('http://localhost:8000/upload/datasets', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
+  const analyze = async () => {
+    const res = await fetch('http://localhost:8000/drift/analyze', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        reference_dataset_id: parseInt(ref),
+        current_dataset_id: parseInt(curr)
+      })
+    });
 
-      if (res.ok) {
-        const data = await res.json();
-        setDatasets(data.datasets || []);
+    const data = await res.json();
+    const dr = data.drift_results || [];
+
+    setResults(dr);
+
+    // Only fetch history of current features
+    const featureNames = dr.map((f: any) => f.feature_name).join(',');
+
+    const hres = await fetch(
+      `http://localhost:8000/drift/history?features=${featureNames}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store'
       }
-    } catch (err) {
-      console.error('Failed to fetch datasets:', err);
-    }
+    );
+
+    const hdata = await hres.json();
+    setHistory(hdata.history || {});
   };
 
-  const fetchDriftHistory = async () => {
-    const token = getToken();
-    if (!token) return;
-
-    try {
-      const res = await fetch('http://localhost:8000/drift/history?days=7', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setDriftHistory(data.history || {});
-      }
-    } catch (err) {
-      console.error('Failed to fetch drift history:', err);
-    }
+  // =========================
+  // HELPERS
+  // =========================
+  const getColor = (score: number) => {
+    if (score > 0.2) return '#ef4444';   // red
+    if (score > 0.1) return '#facc15';   // yellow
+    return '#22c55e';                   // green
   };
 
-  const analyzeDrift = async () => {
-    if (!referenceDataset || !currentDataset) {
-      setError('Please select both reference and current datasets');
-      return;
-    }
-
-    setLoading(true);
-    setError('');
-    setAnalysisComplete(false);
-
-    const token = getToken();
-
-    try {
-      const res = await fetch('http://localhost:8000/drift/analyze', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          reference_dataset_id: parseInt(referenceDataset),
-          current_dataset_id: parseInt(currentDataset)
-        })
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.error || 'Drift analysis failed');
-        return;
-      }
-
-      setDriftResults(data.drift_results || []);
-      setAnalysisComplete(true);
-      fetchDriftHistory(); // Refresh history
-
-    } catch (err) {
-      setError('Network error. Please try again.');
-    } finally {
-      setLoading(false);
-    }
+  const getLabel = (score: number) => {
+    if (score > 0.2) return 'High';
+    if (score > 0.1) return 'Medium';
+    return 'Low';
   };
 
-  const getDriftStatus = (score: number) => {
-    if (score > 0.2) return { text: 'High', color: 'text-red-500', bg: 'bg-red-500/10' };
-    if (score > 0.1) return { text: 'Medium', color: 'text-yellow-500', bg: 'bg-yellow-500/10' };
-    return { text: 'Low', color: 'text-green-500', bg: 'bg-green-500/10' };
-  };
-
+  // =========================
+  // UI
+  // =========================
   return (
     <div className="p-8 space-y-8">
-      {/* Header */}
-      <div>
-        <h1 className="text-4xl font-bold">Data Drift Detection</h1>
-        <p className="text-muted-foreground mt-2">Analyze statistical drift between datasets</p>
-      </div>
 
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <h1 className="text-3xl font-bold">🚀 Drift Detection Dashboard</h1>
 
-      {/* Dataset Selection */}
-      <Card>
+      {/* ================= DATASET SELECT ================= */}
+      <Card className="shadow-lg">
         <CardHeader>
-          <CardTitle>Select Datasets for Drift Analysis</CardTitle>
-          <CardDescription>Choose a reference (baseline) dataset and a current dataset to compare</CardDescription>
+          <CardTitle>Select Datasets</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium mb-2">Reference Dataset (Baseline)</label>
-              <Select value={referenceDataset} onValueChange={setReferenceDataset}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select reference dataset" />
-                </SelectTrigger>
-                <SelectContent>
-                  {datasets.map(dataset => (
-                    <SelectItem key={dataset.id} value={dataset.id.toString()}>
-                      {dataset.filename}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
 
-            <div>
-              <label className="block text-sm font-medium mb-2">Current Dataset</label>
-              <Select value={currentDataset} onValueChange={setCurrentDataset}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select current dataset" />
-                </SelectTrigger>
-                <SelectContent>
-                  {datasets.map(dataset => (
-                    <SelectItem key={dataset.id} value={dataset.id.toString()}>
-                      {dataset.filename}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+        <CardContent className="grid grid-cols-2 gap-4">
+          <Select value={ref} onValueChange={setRef}>
+            <SelectTrigger><SelectValue placeholder="Reference Dataset" /></SelectTrigger>
+            <SelectContent>
+              {datasets.map(d => (
+                <SelectItem key={d.id} value={d.id.toString()}>
+                  {d.filename}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <Button 
-            onClick={analyzeDrift} 
-            disabled={loading || !referenceDataset || !currentDataset}
-            className="w-full"
-          >
-            {loading ? 'Analyzing...' : 'Analyze Drift'}
-          </Button>
+          <Select value={curr} onValueChange={setCurr}>
+            <SelectTrigger><SelectValue placeholder="Current Dataset" /></SelectTrigger>
+            <SelectContent>
+              {datasets.map(d => (
+                <SelectItem key={d.id} value={d.id.toString()}>
+                  {d.filename}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </CardContent>
       </Card>
 
-      {/* Drift Results */}
-      {analysisComplete && driftResults.length > 0 && (
-        <>
-          {/* Summary Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">Total Features</p>
-                <p className="text-3xl font-bold mt-2">{driftResults.length}</p>
-              </CardContent>
-            </Card>
+      {/* ================= SUMMARY ================= */}
+      <div className="grid grid-cols-3 gap-4">
 
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">Features with Drift</p>
-                <p className="text-3xl font-bold mt-2 text-red-500">
-                  {driftResults.filter(r => r.drift_detected).length}
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">Avg Drift Score</p>
-                <p className="text-3xl font-bold mt-2">
-                  {(driftResults.reduce((sum, r) => sum + r.drift_score, 0) / driftResults.length).toFixed(3)}
-                </p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Drift Chart */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Drift Scores by Feature</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ResponsiveContainer width="100%" height={300}>
-                <BarChart data={driftResults}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="feature_name" />
-                  <YAxis />
-                  <Tooltip />
-                  <Bar dataKey="drift_score" fill="#6366f1" />
-                </BarChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-
-          {/* Detailed Results */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Detailed Drift Analysis</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                {driftResults.map((result, idx) => {
-                  const status = getDriftStatus(result.drift_score);
-                  return (
-                    <div key={idx} className={`p-4 rounded-lg border ${status.bg}`}>
-                      <div className="flex items-start justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-semibold text-lg">{result.feature_name}</h3>
-                            {result.drift_detected ? (
-                              <AlertCircle className="w-5 h-5 text-red-500" />
-                            ) : (
-                              <CheckCircle2 className="w-5 h-5 text-green-500" />
-                            )}
-                          </div>
-                          
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-3 text-sm">
-                            <div>
-                              <p className="text-muted-foreground">Drift Score (PSI)</p>
-                              <p className="font-semibold">{result.psi_score?.toFixed(4)}</p>
-                            </div>
-                            <div>
-                              <p className="text-muted-foreground">KS Statistic</p>
-                              <p className="font-semibold">{result.ks_statistic?.toFixed(4)}</p>
-                            </div>
-                            <div>
-                              <p className="text-muted-foreground">P-Value</p>
-                              <p className="font-semibold">{result.ks_p_value?.toFixed(4)}</p>
-                            </div>
-                            <div>
-                              <p className="text-muted-foreground">Mean Change</p>
-                              <div className="flex items-center gap-1">
-                                {result.mean_change_percent > 0 ? (
-                                  <TrendingUp className="w-4 h-4 text-red-500" />
-                                ) : (
-                                  <TrendingDown className="w-4 h-4 text-green-500" />
-                                )}
-                                <p className="font-semibold">{result.mean_change_percent.toFixed(2)}%</p>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-4 mt-3 text-sm">
-                            <div>
-                              <p className="text-muted-foreground mb-1">Reference Stats</p>
-                              <p>Mean: {result.reference_stats.mean.toFixed(2)}</p>
-                              <p>Std: {result.reference_stats.std.toFixed(2)}</p>
-                            </div>
-                            <div>
-                              <p className="text-muted-foreground mb-1">Current Stats</p>
-                              <p>Mean: {result.current_stats.mean.toFixed(2)}</p>
-                              <p>Std: {result.current_stats.std.toFixed(2)}</p>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className={`px-3 py-1 rounded text-xs font-medium ${status.bg} ${status.color}`}>
-                          {status.text}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
-        </>
-      )}
-
-      {/* Drift History */}
-      {Object.keys(driftHistory).length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Drift History (Last 7 Days)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {Object.entries(driftHistory).slice(0, 5).map(([feature, history]) => (
-              <div key={feature} className="mb-6">
-                <h4 className="font-semibold mb-2">{feature}</h4>
-                <ResponsiveContainer width="100%" height={150}>
-                  <LineChart data={history}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="timestamp" tickFormatter={(val) => new Date(val).toLocaleDateString()} />
-                    <YAxis />
-                    <Tooltip labelFormatter={(val) => new Date(val).toLocaleString()} />
-                    <Line type="monotone" dataKey="drift_score" stroke="#6366f1" />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            ))}
+        <Card className="bg-green-100 border border-green-300">
+          <CardContent className="pt-4">
+            <p className="text-green-800 text-sm font-medium">Low Drift</p>
+            <p className="text-2xl font-bold text-green-900">
+              {results.filter(r => r.drift_score <= 0.1).length}
+            </p>
           </CardContent>
         </Card>
-      )}
+
+        <Card className="bg-yellow-100 border border-yellow-300">
+          <CardContent className="pt-4">
+            <p className="text-yellow-800 text-sm font-medium">Medium Drift</p>
+            <p className="text-2xl font-bold text-yellow-900">
+              {results.filter(r => r.drift_score > 0.1 && r.drift_score <= 0.2).length}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="bg-red-100 border border-red-300">
+          <CardContent className="pt-4">
+            <p className="text-red-800 text-sm font-medium">High Drift</p>
+            <p className="text-2xl font-bold text-red-900">
+              {results.filter(r => r.drift_score > 0.2).length}
+            </p>
+          </CardContent>
+        </Card>
+
+      </div>
+
+      {/* ================= BAR CHART ================= */}
+      <Card className="shadow-lg">
+        <CardHeader>
+          <CardTitle>📊 Drift Scores by Feature</CardTitle>
+        </CardHeader>
+
+        <CardContent>
+          <ResponsiveContainer width="100%" height={300}>
+            <BarChart data={results}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="feature_name" />
+              <YAxis />
+
+              <Tooltip
+                content={({ payload }) => {
+                  if (!payload || payload.length === 0) return null;
+                  const d = payload[0].payload;
+                  return (
+                    <div className="bg-black text-white p-3 rounded">
+                      <p><b>{d.feature_name}</b></p>
+                      <p>Score: {d.drift_score.toFixed(3)}</p>
+                      <p>Status: {getLabel(d.drift_score)}</p>
+                    </div>
+                  );
+                }}
+              />
+
+              <Bar dataKey="drift_score" radius={[8, 8, 0, 0]}>
+                {results.map((entry, index) => (
+                  <Cell key={index} fill={getColor(entry.drift_score)} />
+                ))}
+              </Bar>
+
+            </BarChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+
+      {/* ================= HISTORY ================= */}
+      <Card className="shadow-lg">
+        <CardHeader>
+          <CardTitle>📈 Drift Trend Over Time</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Higher value = more drift
+          </p>
+        </CardHeader>
+
+        <CardContent>
+          {Object.entries(history).map(([feature, h]: any) => (
+            <div key={feature} className="mb-8">
+
+              <h4 className="font-semibold text-lg mb-2">
+                Feature: {feature}
+              </h4>
+
+              <ResponsiveContainer width="100%" height={200}>
+                <LineChart data={h}>
+                  <CartesianGrid strokeDasharray="3 3" />
+
+                  <XAxis
+                    dataKey="timestamp"
+                    tickFormatter={(val) =>
+                      new Date(val).toLocaleDateString()
+                    }
+                  />
+
+                  <YAxis domain={[0, 1]} />
+
+                  <Tooltip
+                    labelFormatter={(val) =>
+                      new Date(val).toLocaleString()
+                    }
+                  />
+
+                  {/* Threshold lines */}
+                  <ReferenceLine y={0.1} stroke="orange" strokeDasharray="3 3" />
+                  <ReferenceLine y={0.2} stroke="red" strokeDasharray="3 3" />
+
+                  <Line
+                    type="monotone"
+                    dataKey="drift_score"
+                    stroke="#6366f1"
+                    strokeWidth={3}
+                    dot={{ r: 4 }}
+                  />
+
+                </LineChart>
+              </ResponsiveContainer>
+
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
     </div>
   );
 }

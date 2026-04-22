@@ -1,0 +1,19 @@
+import pandas as pd
+from sklearn.linear_model import LinearRegression
+import joblib
+
+# Create sample data
+data = {
+    'feature1': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    'feature2': [2, 4, 6, 8, 10, 12, 14, 16, 18, 20],
+    'target': [3, 6, 9, 12, 15, 18, 21, 24, 27, 30]
+}
+
+df = pd.DataFrame(data)
+
+# Train simple model
+model = LinearRegression()
+model.fit(df[['feature1', 'feature2']], df['target'])
+
+# Save model
+joblib.dump(model, 'simple_linear_model.pkl')

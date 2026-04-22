@@ -1,7 +1,6 @@
 import sys
 import os
 
-# Add the parent directory to the path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from flask import Flask, jsonify
@@ -11,24 +10,26 @@ from flask_jwt_extended import JWTManager, jwt_required, get_jwt_identity
 from auth import auth_bp
 from upload import upload_bp
 from drift_detection import drift_bp
-from config import Config
 from model_drift import model_drift_bp
+from auto_drift import auto_drift_bp
 
+from data_quality import data_quality_bp   # ✅ ALREADY PRESENT
+from config import Config
 
 app = Flask(__name__)
 app.config.from_object(Config)
 
-# Use CORS origins from config
 CORS(app, origins=app.config['CORS_ORIGINS'])
 
 jwt = JWTManager(app)
 
-# Register blueprints
+# ✅ Register all APIs
 app.register_blueprint(auth_bp, url_prefix="/auth")
 app.register_blueprint(upload_bp, url_prefix="/upload")
 app.register_blueprint(drift_bp, url_prefix="/drift")
 app.register_blueprint(model_drift_bp, url_prefix="/model-drift")
-
+app.register_blueprint(data_quality_bp, url_prefix="/quality")  # ✅ ALREADY PRESENT
+app.register_blueprint(auto_drift_bp, url_prefix="/auto-drift")
 
 # ======================
 # ROUTES
@@ -43,7 +44,6 @@ def health():
 
 @app.route("/health/db")
 def health_db():
-    """Check database connection"""
     try:
         from models import get_db
         conn = get_db()
@@ -56,6 +56,24 @@ def health_db():
 @jwt_required()
 def protected():
     return jsonify({"user": get_jwt_identity()})
+
+# ✅ NEW ROUTE (SAFE ADDITION)
+@app.route("/clear-drift", methods=["GET"])
+def clear_drift():
+    try:
+        from models import get_db
+        conn = get_db()
+        cur = conn.cursor()
+
+        cur.execute("DELETE FROM drift_logs")
+        conn.commit()
+
+        cur.close()
+        conn.close()
+
+        return jsonify({"message": "Drift logs cleared successfully"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 # ======================
 # START

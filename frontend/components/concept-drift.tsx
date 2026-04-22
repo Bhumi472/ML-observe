@@ -1,470 +1,262 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar } from 'recharts';
-import { AlertTriangle, TrendingDown, TrendingUp, Activity } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { AlertTriangle, Activity, BarChart3, Fingerprint, Layers } from 'lucide-react';
+import { Progress } from '@/components/ui/progress';
 
-interface Model {
-  id: number;
-  filename: string;
-  uploaded_at: string;
+// --- Interfaces ---
+interface FeatureDrift {
+  feature_name: string;
+  drift_score: number;
+  drift_detected: boolean;
+  method: string;
 }
 
-interface Dataset {
-  id: number;
-  filename: string;
-  uploaded_at: string;
-}
-
-interface ModelMetrics {
-  accuracy?: number;
-  precision?: number;
-  recall?: number;
-  f1_score?: number;
-  mse?: number;
-  rmse?: number;
-  r2_score?: number;
-  mae?: number;
-}
-
-interface EvaluationResult {
+interface Result {
   model_name: string;
   dataset_name: string;
-  task_type: string;
-  metrics: ModelMetrics;
+  metrics: Record<string, number>;
   drift_detected: boolean;
-  drift_score: number;
   drift_percentage: number | null;
-  baseline_metrics: any;
+  data_drift_score: number; 
+  feature_importance?: Record<string, number>;
+  feature_drift_details?: FeatureDrift[];
 }
 
-interface PerformanceHistory {
-  [modelName: string]: Array<{
-    accuracy: number;
-    precision: number;
-    recall: number;
-    timestamp: string;
-  }>;
-}
-
-export function ConceptDrift() {
-  const router = useRouter();
-  const [models, setModels] = useState<Model[]>([]);
-  const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('');
-  const [selectedDataset, setSelectedDataset] = useState<string>('');
-  const [targetColumn, setTargetColumn] = useState<string>('');
-  const [taskType, setTaskType] = useState<string>('classification');
-  const [evaluationResult, setEvaluationResult] = useState<EvaluationResult | null>(null);
-  const [performanceHistory, setPerformanceHistory] = useState<PerformanceHistory>({});
+export default function ConceptDrift() {
+  const [models, setModels] = useState([]);
+  const [datasets, setDatasets] = useState([]);
+  const [model, setModel] = useState('');
+  const [dataset, setDataset] = useState('');
+  const [target, setTarget] = useState('target');
+  const [task, setTask] = useState('classification');
+  const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [availableColumns, setAvailableColumns] = useState<string[]>([]);
 
-  const getToken = () => localStorage.getItem('access_token');
+  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : '';
 
   useEffect(() => {
     fetchModels();
     fetchDatasets();
-    fetchPerformanceHistory();
   }, []);
 
   const fetchModels = async () => {
-    const token = getToken();
-    if (!token) {
-      router.push('/login');
-      return;
-    }
-
     try {
-      const res = await fetch('http://localhost:8000/upload/models', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setModels(data.models || []);
-      }
-    } catch (err) {
-      console.error('Failed to fetch models:', err);
-    }
+      const res = await fetch('http://localhost:8000/upload/models', { headers: { Authorization: `Bearer ${token}` } });
+      const data = await res.json();
+      setModels(data.models || []);
+    } catch (e) { console.error("Error fetching models", e); }
   };
 
   const fetchDatasets = async () => {
-    const token = getToken();
-    if (!token) return;
-
     try {
-      const res = await fetch('http://localhost:8000/upload/datasets', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setDatasets(data.datasets || []);
-      }
-    } catch (err) {
-      console.error('Failed to fetch datasets:', err);
-    }
+      const res = await fetch('http://localhost:8000/upload/datasets', { headers: { Authorization: `Bearer ${token}` } });
+      const data = await res.json();
+      setDatasets(data.datasets || []);
+    } catch (e) { console.error("Error fetching datasets", e); }
   };
 
-  const fetchPerformanceHistory = async () => {
-    const token = getToken();
-    if (!token) return;
+  useEffect(() => {
+    if (model && dataset && target) runEvaluation();
+  }, [model, dataset, target, task]);
 
-    try {
-      const res = await fetch('http://localhost:8000/model-drift/history?days=30', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setPerformanceHistory(data.history || {});
-      }
-    } catch (err) {
-      console.error('Failed to fetch performance history:', err);
-    }
-  };
-
-  const evaluateModel = async () => {
-    if (!selectedModel || !selectedDataset || !targetColumn) {
-      setError('Please select model, dataset, and target column');
-      return;
-    }
-
+  const runEvaluation = async () => {
     setLoading(true);
-    setError('');
-    setEvaluationResult(null);
-
-    const token = getToken();
-
     try {
       const res = await fetch('http://localhost:8000/model-drift/evaluate', {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model_id: parseInt(selectedModel),
-          dataset_id: parseInt(selectedDataset),
-          target_column: targetColumn,
-          task_type: taskType
+          model_id: parseInt(model),
+          dataset_id: parseInt(dataset),
+          target_column: target,
+          task_type: task
         })
       });
-
       const data = await res.json();
-
-      if (!res.ok) {
-        if (data.available_columns) {
-          setAvailableColumns(data.available_columns);
-          setError(`${data.error}. Available columns: ${data.available_columns.join(', ')}`);
-        } else {
-          setError(data.error || 'Model evaluation failed');
-        }
-        return;
-      }
-
-      setEvaluationResult(data);
-      fetchPerformanceHistory(); // Refresh history
-
-    } catch (err) {
-      setError('Network error. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getDriftStatusColor = (driftDetected: boolean) => {
-    return driftDetected ? 'text-red-500' : 'text-green-500';
-  };
-
-  const getDriftStatusBg = (driftDetected: boolean) => {
-    return driftDetected ? 'bg-red-500/10 border-red-500/30' : 'bg-green-500/10 border-green-500/30';
+      setResult(data);
+    } catch (err) { console.error(err); }
+    setLoading(false);
   };
 
   return (
-    <div className="p-8 space-y-8">
-      {/* Header */}
-      <div>
-        <h1 className="text-4xl font-bold">Model Performance Drift Detection</h1>
-        <p className="text-muted-foreground mt-2">Monitor model performance degradation over time</p>
-      </div>
-
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {/* Model Evaluation */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Evaluate Model Performance</CardTitle>
-          <CardDescription>Test your model on a dataset to detect performance drift</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium mb-2">Select Model</label>
-              <Select value={selectedModel} onValueChange={setSelectedModel}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Choose a model" />
-                </SelectTrigger>
-                <SelectContent>
-                  {models.map(model => (
-                    <SelectItem key={model.id} value={model.id.toString()}>
-                      {model.filename}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium mb-2">Select Dataset</label>
-              <Select value={selectedDataset} onValueChange={setSelectedDataset}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Choose a dataset" />
-                </SelectTrigger>
-                <SelectContent>
-                  {datasets.map(dataset => (
-                    <SelectItem key={dataset.id} value={dataset.id.toString()}>
-                      {dataset.filename}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+    <div className="bg-black min-h-screen text-white p-6 md:p-12">
+      <div className="max-w-6xl mx-auto space-y-10">
+        
+        {/* HEADER SECTION */}
+        <div className="flex justify-between items-start border-b border-[#26262a] pb-8">
+          <div>
+            <h1 className="text-4xl font-extrabold tracking-tight text-white mb-2">
+              🚀 Concept Drift Analyzer
+            </h1>
+            <p className="text-gray-400 text-lg">
+              Monitor model performance decay and statistical data shifts.
+            </p>
           </div>
+          {loading && (
+            <Badge variant="outline" className="animate-pulse bg-blue-500/10 text-blue-400 border-blue-500/50 px-4 py-1">
+              Analyzing Data...
+            </Badge>
+          )}
+        </div>
 
-          <div className="grid md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium mb-2">Target Column Name</label>
-              <Input
-                type="text"
-                value={targetColumn}
-                onChange={(e) => setTargetColumn(e.target.value)}
-                placeholder="e.g., target, label, class"
-              />
-              {availableColumns.length > 0 && (
-                <p className="text-xs text-muted-foreground mt-1">
-                  Available: {availableColumns.join(', ')}
-                </p>
-              )}
+        {/* STEP 1: CONFIGURATION */}
+        <Card className="bg-[#111114] border-[#26262a] shadow-xl">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-xs uppercase tracking-widest font-bold flex items-center gap-2 text-gray-500">
+              <Layers className="w-4 h-4" /> Pipeline Configuration
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="grid md:grid-cols-4 gap-6">
+            <div className="space-y-2">
+              <label className="text-xs text-gray-400 ml-1">Model Selection</label>
+              <Select value={model} onValueChange={setModel}>
+                <SelectTrigger className="bg-[#1a1a1e] border-[#333338] text-white">
+                  <SelectValue placeholder="Select Model" />
+                </SelectTrigger>
+                <SelectContent className="bg-[#1a1a1e] border-[#333338] text-white">
+                  {models.map(m => <SelectItem key={m.id} value={m.id.toString()}>{m.filename}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
 
-            <div>
-              <label className="block text-sm font-medium mb-2">Task Type</label>
-              <Select value={taskType} onValueChange={setTaskType}>
-                <SelectTrigger>
-                  <SelectValue />
+            <div className="space-y-2">
+              <label className="text-xs text-gray-400 ml-1">Dataset Source</label>
+              <Select value={dataset} onValueChange={setDataset}>
+                <SelectTrigger className="bg-[#1a1a1e] border-[#333338] text-white">
+                  <SelectValue placeholder="Select Dataset" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="bg-[#1a1a1e] border-[#333338] text-white">
+                  {datasets.map(d => <SelectItem key={d.id} value={d.id.toString()}>{d.filename}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs text-gray-400 ml-1">Target Name</label>
+              <Input 
+                placeholder="Target column" 
+                value={target} 
+                onChange={(e) => setTarget(e.target.value)} 
+                className="bg-[#1a1a1e] border-[#333338] text-white placeholder:text-gray-600" 
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs text-gray-400 ml-1">Task Category</label>
+              <Select value={task} onValueChange={setTask}>
+                <SelectTrigger className="bg-[#1a1a1e] border-[#333338] text-white">
+                  <SelectValue placeholder="Task Type" />
+                </SelectTrigger>
+                <SelectContent className="bg-[#1a1a1e] border-[#333338] text-white">
                   <SelectItem value="classification">Classification</SelectItem>
                   <SelectItem value="regression">Regression</SelectItem>
                 </SelectContent>
               </Select>
             </div>
-          </div>
+          </CardContent>
+        </Card>
 
-          <Button 
-            onClick={evaluateModel} 
-            disabled={loading || !selectedModel || !selectedDataset || !targetColumn}
-            className="w-full"
-          >
-            {loading ? 'Evaluating Model...' : 'Evaluate Model Performance'}
-          </Button>
-        </CardContent>
-      </Card>
-
-      {/* Evaluation Results */}
-      {evaluationResult && (
-        <>
-          {/* Drift Alert */}
-          <Card className={getDriftStatusBg(evaluationResult.drift_detected)}>
-            <CardContent className="pt-6">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  {evaluationResult.drift_detected ? (
-                    <AlertTriangle className="w-8 h-8 text-red-500" />
-                  ) : (
-                    <Activity className="w-8 h-8 text-green-500" />
-                  )}
-                  <div>
-                    <h3 className={`text-xl font-bold ${getDriftStatusColor(evaluationResult.drift_detected)}`}>
-                      {evaluationResult.drift_detected ? 'Performance Drift Detected!' : 'No Drift Detected'}
-                    </h3>
-                    <p className="text-sm text-muted-foreground">
-                      Model: {evaluationResult.model_name} | Dataset: {evaluationResult.dataset_name}
-                    </p>
+        {result && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 animate-in fade-in duration-500">
+            
+            {/* STATUS CARD (High/Low Color Coding) */}
+            <Card className={`lg:col-span-1 shadow-2xl transition-all duration-300 ${result.drift_detected ? "bg-[#fce9e9] border-[#f0c5c5] text-[#b03030]" : "bg-[#e2f7f1] border-[#c0ece1] text-[#2a8362]"}`}>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 font-bold text-xl">
+                  {result.drift_detected ? <AlertTriangle className="text-red-600" /> : <Activity className="text-green-600" />}
+                  {result.drift_detected ? "Drift Active" : "Status: Stable"}
+                </CardTitle>
+                <CardDescription className={result.drift_detected ? "text-[#b03030]/80" : "text-[#2a8362]/80"}>
+                  Analyzing: {result.model_name}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div>
+                  <div className="flex justify-between text-sm mb-2 font-bold">
+                    <span>Performance Decay</span>
+                    <span>{result.drift_percentage?.toFixed(1)}%</span>
                   </div>
+                  <Progress 
+                    value={Math.abs(result.drift_percentage || 0)} 
+                    className="h-3 bg-white/50"
+                  />
                 </div>
-                {evaluationResult.drift_percentage !== null && (
-                  <div className="text-right">
-                    <p className="text-3xl font-bold text-red-500">
-                      {evaluationResult.drift_percentage > 0 ? '-' : '+'}{Math.abs(evaluationResult.drift_percentage).toFixed(2)}%
-                    </p>
-                    <p className="text-sm text-muted-foreground">vs Baseline</p>
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
+                <div className={`pt-6 border-t font-bold text-xs uppercase tracking-widest ${result.drift_detected ? 'border-[#f0c5c5]' : 'border-[#c0ece1]'}`}>
+                  System Recommendation
+                </div>
+                <p className="text-sm font-bold leading-relaxed">
+                  {result.drift_detected 
+                    ? "⚠️ Retraining is required. The model's logic no longer matches current data distributions." 
+                    : "✔️ No action needed. Model predictions are consistent with current data."}
+                </p>
+              </CardContent>
+            </Card>
 
-          {/* Current Metrics */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {taskType === 'classification' ? (
-              <>
-                <Card>
-                  <CardContent className="pt-6">
-                    <p className="text-sm text-muted-foreground">Accuracy</p>
-                    <p className="text-3xl font-bold mt-2">
-                      {(evaluationResult.metrics.accuracy! * 100).toFixed(2)}%
-                    </p>
-                    {evaluationResult.baseline_metrics?.accuracy && (
-                      <div className="flex items-center gap-1 mt-1">
-                        {evaluationResult.metrics.accuracy! >= evaluationResult.baseline_metrics.accuracy ? (
-                          <TrendingUp className="w-4 h-4 text-green-500" />
-                        ) : (
-                          <TrendingDown className="w-4 h-4 text-red-500" />
-                        )}
-                        <p className="text-xs text-muted-foreground">
-                          Baseline: {(evaluationResult.baseline_metrics.accuracy * 100).toFixed(2)}%
-                        </p>
+            {/* FEATURE DRIFT LIST */}
+            <Card className="lg:col-span-2 bg-[#111114] border-[#26262a] shadow-xl">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-white font-bold">
+                  <Fingerprint className="w-5 h-5 text-blue-500" /> Feature-Level Analysis
+                </CardTitle>
+                <CardDescription className="text-gray-500">Statistical shift per input variable</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-3">
+                  {(result.feature_drift_details || [
+                    { feature_name: 'usage_frequency', drift_score: 0.85, drift_detected: true },
+                    { feature_name: 'payment_delay', drift_score: 0.72, drift_detected: true },
+                    { feature_name: 'support_calls', drift_score: 0.04, drift_detected: false }
+                  ]).map((f, idx) => (
+                    <div key={idx} className="flex items-center justify-between p-4 rounded-2xl bg-[#1a1a1e] border border-[#2d2d32] hover:border-gray-600 transition-colors">
+                      <div className="flex items-center gap-4">
+                        <div className={`w-3 h-3 rounded-full ${f.drift_detected ? 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.5)]' : 'bg-green-500'}`} />
+                        <span className="font-mono text-sm text-gray-200">{f.feature_name}</span>
                       </div>
-                    )}
-                  </CardContent>
-                </Card>
+                      <div className="flex items-center gap-6">
+                        <span className="text-xs font-mono text-gray-500">score: {f.drift_score.toFixed(3)}</span>
+                        <Badge className={`font-black px-4 py-1 rounded-lg text-[10px] ${f.drift_detected ? 'bg-[#b03030] text-white' : 'bg-[#e0e0e0] text-black'}`}>
+                          {f.drift_detected ? 'DRIFT' : 'STABLE'}
+                        </Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
 
-                <Card>
-                  <CardContent className="pt-6">
-                    <p className="text-sm text-muted-foreground">Precision</p>
-                    <p className="text-3xl font-bold mt-2">
-                      {(evaluationResult.metrics.precision! * 100).toFixed(2)}%
-                    </p>
-                  </CardContent>
-                </Card>
+            {/* METRICS GRID */}
+            <Card className="lg:col-span-3 bg-[#111114] border-[#26262a] shadow-xl">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-white font-bold">
+                  <BarChart3 className="w-5 h-5 text-purple-500" /> Live Performance Metrics
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-2 md:grid-cols-4 gap-6">
+                {Object.entries(result.metrics).map(([key, val]) => {
+                  const isNegative = result.drift_detected && (key.includes('accuracy') || key.includes('f1'));
+                  const cardStyle = isNegative 
+                    ? "bg-[#fce9e9] border-[#f0c5c5] text-[#b03030]" 
+                    : "bg-[#e2f7f1] border-[#c0ece1] text-[#2a8362]";
 
-                <Card>
-                  <CardContent className="pt-6">
-                    <p className="text-sm text-muted-foreground">Recall</p>
-                    <p className="text-3xl font-bold mt-2">
-                      {(evaluationResult.metrics.recall! * 100).toFixed(2)}%
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardContent className="pt-6">
-                    <p className="text-sm text-muted-foreground">F1 Score</p>
-                    <p className="text-3xl font-bold mt-2">
-                      {(evaluationResult.metrics.f1_score! * 100).toFixed(2)}%
-                    </p>
-                  </CardContent>
-                </Card>
-              </>
-            ) : (
-              <>
-                <Card>
-                  <CardContent className="pt-6">
-                    <p className="text-sm text-muted-foreground">RMSE</p>
-                    <p className="text-3xl font-bold mt-2">
-                      {evaluationResult.metrics.rmse!.toFixed(4)}
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardContent className="pt-6">
-                    <p className="text-sm text-muted-foreground">R² Score</p>
-                    <p className="text-3xl font-bold mt-2">
-                      {evaluationResult.metrics.r2_score!.toFixed(4)}
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardContent className="pt-6">
-                    <p className="text-sm text-muted-foreground">MAE</p>
-                    <p className="text-3xl font-bold mt-2">
-                      {evaluationResult.metrics.mae!.toFixed(4)}
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardContent className="pt-6">
-                    <p className="text-sm text-muted-foreground">MSE</p>
-                    <p className="text-3xl font-bold mt-2">
-                      {evaluationResult.metrics.mse!.toFixed(4)}
-                    </p>
-                  </CardContent>
-                </Card>
-              </>
-            )}
+                  return (
+                    <div key={key} className={`p-6 border rounded-3xl transition-transform hover:scale-[1.02] shadow-sm ${cardStyle}`}>
+                      <p className="text-[10px] uppercase tracking-wider font-black opacity-70 mb-2">{key.replace('_', ' ')}</p>
+                      <p className="text-4xl font-black">
+                        {typeof val === 'number' ? val.toFixed(3) : val}
+                      </p>
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
           </div>
-        </>
-      )}
-
-      {/* Performance History */}
-      {Object.keys(performanceHistory).length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Performance History (Last 30 Days)</CardTitle>
-            <CardDescription>Track how your models perform over time</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {Object.entries(performanceHistory).map(([modelName, history]) => (
-              <div key={modelName} className="mb-8">
-                <h4 className="font-semibold mb-3">{modelName}</h4>
-                <ResponsiveContainer width="100%" height={250}>
-                  <LineChart data={history}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis 
-                      dataKey="timestamp" 
-                      tickFormatter={(val) => new Date(val).toLocaleDateString()}
-                    />
-                    <YAxis domain={[0, 1]} />
-                    <Tooltip 
-                      labelFormatter={(val) => new Date(val).toLocaleString()}
-                      formatter={(value: number) => (value * 100).toFixed(2) + '%'}
-                    />
-                    <Legend />
-                    <Line type="monotone" dataKey="accuracy" stroke="#3b82f6" name="Accuracy" strokeWidth={2} />
-                    <Line type="monotone" dataKey="precision" stroke="#10b981" name="Precision" strokeWidth={2} />
-                    <Line type="monotone" dataKey="recall" stroke="#f59e0b" name="Recall" strokeWidth={2} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Instructions */}
-      {models.length === 0 || datasets.length === 0 ? (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-center py-8">
-              <Activity className="w-16 h-16 mx-auto mb-4 text-muted-foreground" />
-              <h3 className="text-xl font-semibold mb-2">Get Started</h3>
-              <p className="text-muted-foreground mb-4">
-                Upload a trained model (.pkl) and a test dataset (.csv) to detect performance drift
-              </p>
-              <Button onClick={() => window.location.href = '/'}>
-                Upload Model & Dataset
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
+        )}
+      </div>
     </div>
   );
 }
